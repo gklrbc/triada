@@ -22,6 +22,7 @@ JsonDocument BruceConfig::toJson() const {
     setting["soundVolume"] = soundVolume;
     setting["wifiAtStartup"] = wifiAtStartup;
     setting["instantBoot"] = instantBoot;
+    setting["uiAnimations"] = uiAnimations;
     setting["keyboardLang"] = keyboardLang;
 
 #ifdef HAS_RGB_LED
@@ -211,6 +212,11 @@ void BruceConfig::fromFile(bool checkFS) {
     } else {
         count++;
         log_e("Fail");
+    }
+    if (!setting["uiAnimations"].isNull()) {
+        uiAnimations = setting["uiAnimations"].as<int>();
+    } else {
+        uiAnimations = 1; // configs created before this option existed keep animations ON
     }
     if (!setting["keyboardLang"].isNull()) {
         keyboardLang = setting["keyboardLang"].as<String>();
@@ -474,6 +480,7 @@ void BruceConfig::validateConfig() {
     validateSoundEnabledValue();
     validateSoundVolumeValue();
     validateWifiAtStartupValue();
+    validateUiAnimationsValue();
 #ifdef HAS_RGB_LED
     validateLedBrightValue();
     validateLedColorValue();
@@ -572,6 +579,17 @@ void BruceConfig::setWifiAtStartup(int value) {
 
 void BruceConfig::validateWifiAtStartupValue() {
     if (wifiAtStartup > 1) wifiAtStartup = 1;
+}
+
+void BruceConfig::setUiAnimations(int value) {
+    uiAnimations = value;
+    validateUiAnimationsValue();
+    saveFile();
+}
+
+void BruceConfig::validateUiAnimationsValue() {
+    if (uiAnimations > 1) uiAnimations = 1;
+    if (uiAnimations < 0) uiAnimations = 0;
 }
 
 #ifdef HAS_RGB_LED

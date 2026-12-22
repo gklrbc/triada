@@ -66,6 +66,8 @@ void ConfigMenu::displayUIMenu() {
             {"Orientation", [this]() { lambdaHelper(gsetRotation, true)(); }},
             {"UI Color",    [this]() { setUIColor(); }                      },
             {"UI Theme",    [this]() { setTheme(); }                        },
+            {String("Animations: ") + (bruceConfig.uiAnimations ? "ON" : "OFF"),
+             [this]() { bruceConfig.setUiAnimations(!bruceConfig.uiAnimations); }},
             {"Back",        []() {}                                         },
         };
 

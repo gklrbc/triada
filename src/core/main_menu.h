@@ -48,8 +48,10 @@ public:
     void hideAppsMenu();
 
 private:
+    static bool renderItem(void *menuItem, bool shouldRender);
     int _currentIndex = 0;
     int _totalItems = 0;
+    MenuItemInterface *_drawnItem = nullptr; // page currently shown (for the slide animation)
     std::vector<MenuItemInterface *> _menuItems;
 };
 extern MainMenu mainMenu;

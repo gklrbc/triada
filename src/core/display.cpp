@@ -48,8 +48,8 @@ void displayScrollingText(const String &text, Opt_Coord &coord) {
             coord.y,
             (coord.size - 1) * LW * tft.getTextSize(),
             LH * tft.getTextSize(),
-            bruceConfig.bgColor
-        ); // Clear display area
+            coord.bgcolor
+        ); // Clear display area (keeps the selection highlight behind the text)
         tft.setCursor(coord.x, coord.y);
         tft.setCursor(coord.x, coord.y);
         tft.print(scrollingPart);
@@ -462,6 +462,291 @@ void padprintln(double n, int digits, int16_t padx) {
 }
 
 /*********************************************************************
+**  Smooth UI animations
+**********************************************************************/
+// Blend two RGB565 colours: t = 0 -> a, t = 255 -> b.
+static uint16_t uiBlend565(uint16_t a, uint16_t b, uint8_t t) {
+    int ar = (a >> 11) & 0x1F, ag = (a >> 5) & 0x3F, ab = a & 0x1F;
+    int br = (b >> 11) & 0x1F, bg = (b >> 5) & 0x3F, bb = b & 0x1F;
+    int r = ar + ((br - ar) * t) / 255;
+    int g = ag + ((bg - ag) * t) / 255;
+    int bl = ab + ((bb - ab) * t) / 255;
+    return (uint16_t)((r << 11) | (g << 5) | bl);
+}
+
+// Ease-out cubic: fast start, soft landing. p in [0, 1].
+static float uiEaseOut(float p) {
+    float f = 1.0f - p;
+    return 1.0f - f * f * f;
+}
+
+static const unsigned long UI_ANIM_MS = 180; // duration of a full menu slide
+
+// Menu frames are composed in off-screen sprites (allocated in PSRAM) and pushed
+// with a single pushImage(). Repainting borders, highlights and transparent text
+// straight on the 8-bit parallel panel for every frame took longer than the
+// animation itself, which is what made the slides look choppy.
+#if defined(USE_TFT_ESPI) && defined(HAS_SCREEN)
+#define UI_MENU_SPRITES 1
+static TFT_eSprite *uiListSprite = nullptr;
+static TFT_eSprite *uiSubmenuSprite = nullptr;
+static int uiListSpriteW = 0, uiListSpriteH = 0;
+static int uiSubmenuSpriteW = 0, uiSubmenuSpriteH = 0;
+
+// Grows (never shrinks) a persistent sprite; returns nullptr when PSRAM is absent
+// or the allocation failed, in which case callers fall back to direct drawing.
+static TFT_eSprite *uiAcquireSprite(TFT_eSprite *&spr, int &curW, int &curH, int w, int h) {
+    if (!psramFound()) return nullptr;
+    if (!spr) {
+        spr = new TFT_eSprite(tft.native());
+        if (!spr) return nullptr;
+        spr->setColorDepth(16);
+    }
+    if (spr->created() && curW >= w && curH >= h) return spr;
+    if (spr->created()) spr->deleteSprite();
+    if (spr->createSprite(w, h) == nullptr) {
+        curW = curH = 0;
+        return nullptr;
+    }
+    curW = w;
+    curH = h;
+    return spr;
+}
+
+// Pushes the top-left w x h region of a sprite to (x, y) on the panel. Sprite
+// buffers only grow, so a menu with fewer rows than a previous one reuses the
+// larger sprite; pushing only the used area keeps stale pixels of the larger
+// frame off the screen (pushSprite() alone would push the whole buffer).
+static void uiPushSprite(TFT_eSprite *spr, int x, int y, int w, int h) {
+    if ((int)spr->width() == w && (int)spr->height() == h)
+        spr->pushSprite(x, y);
+    else
+        spr->pushSprite(x, y, 0, 0, w, h);
+}
+#endif
+
+static bool uiMenuSpritesAvailable() {
+#if defined(UI_MENU_SPRITES)
+    return psramFound();
+#else
+    return false;
+#endif
+}
+
+// Geometry of a regular (list) menu.
+static void uiRegularMenuGeometry(int totalOptions, int &rows, int &rowH, int &boxY) {
+    rowH = FM * LH + 4;
+    rows = totalOptions > MAX_MENU_SIZE ? MAX_MENU_SIZE : totalOptions;
+    boxY = tftHeight / 2 - rows * rowH / 2 - 5;
+}
+
+// First visible option of a regular menu page at rest.
+static int uiRegularPageStart(int index) {
+    return index >= MAX_MENU_SIZE ? index - MAX_MENU_SIZE + 1 : 0;
+}
+
+// Paints one frame of a regular (list) menu.
+// `scrollRow` is the (possibly fractional) content row shown at the top of the
+// list and `pillRow` the content row of the selection highlight, both in row
+// units: a page scroll is simply scrollRow moving from one page start to the
+// next while pillRow moves from the old option to the new one.
+// Coordinates are relative to the box origin (originX, originY).
+template <typename G>
+static Opt_Coord uiPaintRegularMenuFrame(
+    G &g, int index, const std::vector<Option> &options, uint16_t fgcolor, uint16_t selcolor, uint16_t bgcolor,
+    float scrollRow, float pillRow, int originX, int originY
+) {
+    Opt_Coord coord;
+    const int total = (int)options.size();
+    int rows, rowH, boxY;
+    uiRegularMenuGeometry(total, rows, rowH, boxY);
+    const int boxW = tftWidth * 0.8;
+    const int boxH = rows * rowH + 10;
+    const int markerW = LW * FM;
+    const int textX = 6;
+    const int labelX = textX + markerW;
+    int labelChars = (boxW - 12 - markerW) / markerW;
+    if (labelChars < 1) labelChars = 1;
+    const int textH = FM * LH;
+    const uint16_t pillColor = uiBlend565(bgcolor, fgcolor, 72);
+
+    // One integer pixel offset shared by every row keeps an exact rowH spacing;
+    // rounding each row position independently would make rows wobble by 1 px.
+    const int scrollWhole = (int)floorf(scrollRow);
+    const int scrollPx = (int)lroundf((scrollRow - (float)scrollWhole) * rowH);
+
+    // Fill the whole box rectangle (not just the interior): the pixels outside
+    // the rounded border corners must be background as well, otherwise a fresh
+    // sprite shows them black.
+    g.fillRect(originX, originY, boxW, boxH, bgcolor);
+    if (pillRow > -0.5f) {
+        int pillY = (int)lroundf(5.0f + (pillRow - scrollRow) * rowH);
+        if (pillY + rowH > 1 && pillY < boxH - 1)
+            g.fillRoundRect(originX + 3, originY + pillY, boxW - 6, rowH, 5, pillColor);
+    }
+
+    g.setTextSize(FM);
+    for (int i = 0; i < total; i++) {
+        int textY = 5 + (i - scrollWhole) * rowH - scrollPx + (rowH - textH) / 2;
+        if (textY + textH <= 1) continue;
+        if (textY >= boxH - 1) break;
+        uint16_t color = fgcolor;
+        if (options[i].selected) color = selcolor;
+        if (!options[i].enabled) color = TFT_DARKGREY;
+        String label = options[i].label;
+        if ((int)label.length() > labelChars) label = label.substring(0, labelChars);
+        g.setTextColor(color); // transparent: the highlight stays visible behind the glyphs
+        g.setCursor(originX + textX, originY + textY);
+        g.print(i == index ? '>' : ' ');
+        g.setCursor(originX + labelX, originY + textY);
+        g.print(label);
+        if (i == index) {
+            coord.x = originX + labelX;
+            coord.y = originY + textY;
+            coord.size = labelChars;
+            coord.fgcolor = color;
+            coord.bgcolor = pillColor;
+        }
+    }
+    // Border last, so rows sliding through the viewport never paint over it.
+    g.drawRoundRect(originX, originY, boxW, boxH, 5, fgcolor);
+    return coord;
+}
+
+// Direct-to-panel frame (used for the resting menu and as fallback when no
+// off-screen buffer is available).
+static Opt_Coord uiDrawRegularMenuScreen(
+    int index, std::vector<Option> &options, float scrollRow, float pillRow
+) {
+    int rows, rowH, boxY;
+    uiRegularMenuGeometry((int)options.size(), rows, rowH, boxY);
+    const int boxX = tftWidth * 0.10;
+    return uiPaintRegularMenuFrame(
+        tft, index, options, bruceConfig.priColor, bruceConfig.secColor, bruceConfig.bgColor, scrollRow, pillRow,
+        boxX, boxY
+    );
+}
+
+// Y of the label centre for a (possibly fractional) carousel slot.
+// Slots: -1 top, 0 middle (selected), +1 bottom; values beyond slide off screen.
+static float uiSubmenuSlotY(float slot) {
+    const int middle = 25 + (tftHeight - 30) / 2;
+    const int dy = (tftHeight - 42) / 3;
+    const float cyTop = middle - dy + 4;
+    const float cyMid = middle;
+    const float cyBot = middle + dy;
+    if (slot < -1.0f) return cyTop + (slot + 1.0f) * (cyMid - cyTop);
+    if (slot > 1.0f) return cyBot + (slot - 1.0f) * (cyBot - cyMid);
+    if (slot < 0.0f) return cyMid + slot * (cyMid - cyTop);
+    return cyMid + slot * (cyBot - cyMid);
+}
+
+// Paints the carousel used by MENU_TYPE_SUBMENU menus: `count` labels
+// (itemIdx[k]) placed at fractional slots (itemSlot[k]). Only the animated
+// content area (from screen y = 26 down) is touched; the 5 px position strip on
+// the right is updated separately at rest.
+// `offsetY` is 0 when drawing to the panel and -26 when drawing to the content
+// sprite (whose first row is screen row 26).
+template <typename G>
+static void uiPaintSubmenuFrame(
+    G &g, const std::vector<Option> &options, const char *title, const int *itemIdx, const float *itemSlot,
+    int count, int offsetY
+) {
+    const int menuSize = (int)options.size();
+    const uint16_t bg = bruceConfig.bgColor;
+    const uint16_t pri = bruceConfig.priColor;
+    g.fillRect(0, 26 + offsetY, tftWidth, tftHeight - 26, bg); // content + title strip
+
+    for (int k = 0; k < count; k++) {
+        int i = itemIdx[k];
+        if (i < 0 || i >= menuSize) continue;
+        float s = itemSlot[k];
+        if (s <= -2.0f || s >= 2.0f) continue;
+        int cy = (int)lroundf(uiSubmenuSlotY(s));
+        bool focus = fabsf(s) < 0.5f;
+        const String &label = options[i].label;
+        uint16_t color = focus ? pri : bruceConfig.secColor;
+        if (!options[i].enabled) color = TFT_DARKGREY;
+        int textSize = (focus && (int)label.length() <= tftWidth / (LW * FG) - 1) ? FG : FM;
+        int textY = cy - (textSize * LH) / 2;
+        g.setTextSize(textSize);
+        g.setTextColor(color, bg);
+        g.drawCentreString(label, tftWidth / 2, textY + offsetY, SMOOTH_FONT);
+        if (focus) {
+            int w = (int)label.length() * textSize * LW;
+            g.drawFastHLine(tftWidth / 2 - w / 2, textY + textSize * LH + 1 + offsetY, w, pri);
+        }
+    }
+
+    // Title strip repaints over labels that slid into the header area
+    g.fillRect(0, 26 + offsetY, tftWidth, 15, bg);
+    if (bruceConfig.theme.border) {
+        g.drawRoundRect(5, 5 + offsetY, tftWidth - 10, tftHeight - 10, 5, pri);
+        g.drawLine(5, 25 + offsetY, tftWidth - 6, 25 + offsetY, pri);
+    }
+    g.setTextSize(FP);
+    g.setTextColor(pri, bg);
+    g.drawString(title, 12, 30 + offsetY);
+
+#if defined(HAS_TOUCH)
+    const int middleUp = 25 + (tftHeight - 30) / 2 - (tftHeight - 42) / 3 - FM * LH / 2 + 4;
+    const int middleDown = 25 + (tftHeight - 30) / 2 + (tftHeight - 42) / 3 - FM * LH / 2;
+    g.setTextSize(FM);
+    g.setTextColor(pri, bg);
+    g.drawCentreString("/\\", tftWidth / 2, middleUp - (FM * LH + 6) + offsetY, 1);
+    g.drawCentreString("\\/", tftWidth / 2, middleDown + (FM * LH + 6) + offsetY, 1);
+    g.setTextColor(getColorVariation(pri), bg);
+    g.drawString("[ x ]", 7, 7 + offsetY, 1);
+    if (offsetY == 0) TouchFooter();
+#endif
+}
+
+// Right-edge position indicator. Drawn directly on the panel because it starts
+// at screen y = 0, above the sprite that holds the animated carousel.
+static void uiDrawSubmenuIndicator(float barPos, int menuSize) {
+    if (menuSize <= 0) return;
+    tft.fillRect(tftWidth - 5, 0, 5, tftHeight, bruceConfig.bgColor);
+    int barH = tftHeight / menuSize;
+    if (barH < 1) barH = 1;
+    int barY = (int)lroundf(barPos * (float)tftHeight / (float)menuSize);
+    tft.fillRect(tftWidth - 5, barY, 5, barH, bruceConfig.priColor);
+}
+
+// Resting carousel frame drawn straight to the panel (also keeps the WebUI
+// screen log in sync after an animation finishes).
+static void uiSubmenuRestFrame(int index, std::vector<Option> &options, const char *title) {
+    const int n = (int)options.size();
+    if (n <= 0) return;
+    int idx[3] = {(index - 1 + n) % n, index, (index + 1) % n};
+    float slot[3] = {-1.0f, 0.0f, 1.0f};
+    uiPaintSubmenuFrame(tft, options, title, idx, slot, 3, 0);
+    uiDrawSubmenuIndicator((float)index, n);
+}
+
+// Slot layout for one animation frame of the carousel slide between two
+// adjacent items. `q` is the already-eased progress in [0, 1]; at q == 1 the
+// layout is the resting layout of the target item.
+static void uiSubmenuSlideLayout(int from, int to, int dir, float q, int n, int *idx, float *slot) {
+    auto wrap = [n](int i) {
+        i %= n;
+        return i < 0 ? i + n : i;
+    };
+    if (dir >= 0) {
+        // moving to the next item: everything shifts up by one slot
+        idx[0] = wrap(from - 1); slot[0] = -1.0f - q;
+        idx[1] = wrap(from);     slot[1] = -q;
+        idx[2] = wrap(to);       slot[2] = 1.0f - q;
+        idx[3] = wrap(to + 1);   slot[3] = 2.0f - q;
+    } else {
+        // moving to the previous item: everything shifts down by one slot
+        idx[0] = wrap(to - 1);   slot[0] = -2.0f + q;
+        idx[1] = wrap(to);       slot[1] = -1.0f + q;
+        idx[2] = wrap(from);     slot[2] = q;
+        idx[3] = wrap(from + 1); slot[3] = 1.0f + q;
+    }
+}
+
+/*********************************************************************
 **  Function: loopOptions
 **  Where you choose among the options in menu
 **********************************************************************/
@@ -514,6 +799,19 @@ int loopOptions(
     if (index >= options.size()) index = 0;
     bool firstRender = true;
     static unsigned long menuOpenTs = 0; // timestamp when menu was first rendered
+
+    // Smooth menu animation state (kept on the stack, one set per open menu)
+    int shownIndex = index; // option currently drawn on screen
+    int lastMoveDir = 1;    // +1 = next/down, -1 = previous/up (carousel slide direction)
+    bool animActive = false;
+    unsigned long animStartTs = 0;
+    // Regular list: highlight and scroll position, both in content-row units.
+    float pillRow = (float)index, scrollRow = (float)uiRegularPageStart(index);
+    float pillFrom = 0, pillTo = 0, scrollFrom = 0, scrollTo = 0;
+    // Carousel slide
+    int carFrom = index, carTo = index, carDir = 1;
+    float carBarFrom = (float)index, carBarTo = (float)index;
+
     drawMainBorder();
     while (1) {
         // Check for shutdown before drawing menu to avoid drawing a black bar on the screen
@@ -541,21 +839,144 @@ int loopOptions(
             if (options[index].hover)
                 renderedByLambda = options[index].hover(options[index].hoverPointer, true);
 
-            if (!renderedByLambda) {
-                if (menuType == MENU_TYPE_SUBMENU) drawSubmenu(index, options, subText);
-                else
+            if (renderedByLambda) {
+                animActive = false;
+                shownIndex = index;
+            } else if (menuType == MENU_TYPE_SUBMENU) {
+                int n = (int)options.size();
+                // While the WebUI mirrors the screen, keep the plain (logged) drawing path.
+                bool animate = !firstRender && bruceConfig.uiAnimations && !isWebUIActive && shownIndex != index &&
+                               n > 1 && shownIndex >= 0 && shownIndex < n;
+                if (animate) {
+                    // the carousel slide is defined for a one-item step only
+                    int step = lastMoveDir >= 0 ? (index - shownIndex + n) % n : (shownIndex - index + n) % n;
+                    animate = (step == 1);
+                }
+                if (animate) {
+                    carFrom = shownIndex;
+                    carTo = index;
+                    carDir = lastMoveDir >= 0 ? 1 : -1;
+                    // the position strip does not interpolate across the list wrap-around
+                    bool wraps = (carDir > 0 && carFrom == n - 1 && carTo == 0) ||
+                                 (carDir < 0 && carFrom == 0 && carTo == n - 1);
+                    carBarFrom = wraps ? (float)carTo : (float)carFrom;
+                    carBarTo = (float)carTo;
+                    animStartTs = millis();
+                    animActive = true;
+                } else {
+                    animActive = false;
+                    drawSubmenu(index, options, subText);
+                }
+                shownIndex = index;
+            } else {
+                int newScroll = uiRegularPageStart(index);
+                int oldScroll = uiRegularPageStart(shownIndex);
+                bool validShown = shownIndex >= 0 && shownIndex < (int)options.size();
+                // A page change scrolls the whole list by one row; without a sprite
+                // (no PSRAM) only the highlight moves within the current page.
+                bool canScrollPage = uiMenuSpritesAvailable() || newScroll == oldScroll;
+                bool animate = !firstRender && bruceConfig.uiAnimations && !isWebUIActive && shownIndex != index &&
+                               validShown && abs(newScroll - oldScroll) <= 1 && canScrollPage;
+                if (animate) {
+                    // Continue from what is on screen right now, so pressing again
+                    // mid-slide retargets the motion instead of restarting it.
+                    if (!animActive) {
+                        pillRow = (float)shownIndex;
+                        scrollRow = (float)oldScroll;
+                    }
+                    pillFrom = pillRow;
+                    pillTo = (float)index;
+                    scrollFrom = scrollRow;
+                    scrollTo = (float)newScroll;
+                    animStartTs = millis();
+                    animActive = true;
+                } else {
+                    animActive = false;
+                    pillRow = (float)index;
+                    scrollRow = (float)newScroll;
                     coord = drawOptions(
-                        index,
-                        options,
-                        bruceConfig.priColor,
-                        bruceConfig.secColor,
-                        bruceConfig.bgColor,
-                        firstRender
+                        index, options, bruceConfig.priColor, bruceConfig.secColor, bruceConfig.bgColor, firstRender
                     );
+                }
+                shownIndex = index;
             }
             if (firstRender) menuOpenTs = millis();
             firstRender = false;
             redraw = false;
+        }
+
+        // Advance a running slide animation. Input is still polled every iteration,
+        // so pressing a direction button mid-slide retargets the motion smoothly.
+        if (animActive) {
+            float t = (float)(millis() - animStartTs) / (float)UI_ANIM_MS;
+            bool finished = t >= 1.0f;
+            if (finished) t = 1.0f;
+            float q = uiEaseOut(t);
+            if (menuType == MENU_TYPE_SUBMENU) {
+                int n = (int)options.size();
+                int idx[4];
+                float slot[4];
+                uiSubmenuSlideLayout(carFrom, carTo, carDir, q, n, idx, slot);
+                bool pushed = false;
+#if defined(UI_MENU_SPRITES)
+                const int sw = tftWidth - 5; // 5 px on the right: position strip, not animated
+                const int sh = tftHeight - 26;
+                TFT_eSprite *spr = uiAcquireSprite(uiSubmenuSprite, uiSubmenuSpriteW, uiSubmenuSpriteH, sw, sh);
+                if (spr) {
+                    uiPaintSubmenuFrame(*spr, options, subText, idx, slot, 4, -26);
+                    uiPushSprite(spr, 0, 26, sw, sh);
+                    pushed = true;
+                }
+#endif
+                if (finished) {
+                    animActive = false;
+                    if (pushed) {
+                        // The sprite frame at q == 1 already is the resting page: just
+                        // refresh the 5 px strip. Redrawing the page directly on the
+                        // panel here would blank it for a moment (visible flicker).
+                        uiDrawSubmenuIndicator((float)shownIndex, n);
+                    } else {
+                        uiSubmenuRestFrame(shownIndex, options, subText);
+                    }
+                } else if (!pushed) {
+                    uiPaintSubmenuFrame(tft, options, subText, idx, slot, 4, 0);
+                    uiDrawSubmenuIndicator(carBarFrom + (carBarTo - carBarFrom) * q, n);
+                }
+            } else {
+                pillRow = pillFrom + (pillTo - pillFrom) * q;
+                scrollRow = scrollFrom + (scrollTo - scrollFrom) * q;
+                bool pushed = false;
+#if defined(UI_MENU_SPRITES)
+                int rows, rowH, boxY;
+                uiRegularMenuGeometry((int)options.size(), rows, rowH, boxY);
+                const int boxX = tftWidth * 0.10;
+                const int boxW = tftWidth * 0.8;
+                const int boxH = rows * rowH + 10;
+                TFT_eSprite *spr = uiAcquireSprite(uiListSprite, uiListSpriteW, uiListSpriteH, boxW, boxH);
+                if (spr) {
+                    coord = uiPaintRegularMenuFrame(
+                        *spr, shownIndex, options, bruceConfig.priColor, bruceConfig.secColor, bruceConfig.bgColor,
+                        scrollRow, pillRow, 0, 0
+                    );
+                    coord.x += boxX; // painter works relative to the box, the scrolling
+                    coord.y += boxY; // text helper expects screen coordinates
+                    uiPushSprite(spr, boxX, boxY, boxW, boxH);
+                    pushed = true;
+                }
+#endif
+                if (finished) {
+                    animActive = false;
+                    pillRow = pillTo;
+                    scrollRow = scrollTo;
+                    if (!pushed)
+                        coord = drawOptions(
+                            shownIndex, options, bruceConfig.priColor, bruceConfig.secColor, bruceConfig.bgColor, false
+                        );
+                } else if (!pushed) {
+                    // Fallback for boards without PSRAM: highlight-only animation
+                    coord = uiDrawRegularMenuScreen(shownIndex, options, scrollRow, pillRow);
+                }
+            }
         }
 
         // handleSerialCommands(); // always use serial task for it
@@ -563,7 +984,7 @@ int loopOptions(
         checkShortcutPress(); // shortctus to quickly start apps without navigating the menus
 #endif
 
-        if (menuType == MENU_TYPE_REGULAR) {
+        if (menuType == MENU_TYPE_REGULAR && !animActive) {
             String txt = options[index].label;
             displayScrollingText(txt, coord);
         }
@@ -579,6 +1000,7 @@ int loopOptions(
 
         if (PrevPress || check(UpPress)) {
             devModeCounter = 0;
+            lastMoveDir = -1;
 #ifdef HAS_KEYBOARD
             check(PrevPress);
             int prevEnabled = findNextEnabled(index, -1);
@@ -620,6 +1042,7 @@ int loopOptions(
         }
         /* DW Btn to next item */
         if (check(NextPress) || check(DownPress)) {
+            lastMoveDir = 1;
             int nextEnabled = findNextEnabled(index, +1);
             if (nextEnabled >= 0) {
                 if (!bruceConfig.devMode && nextEnabled <= index) devModeCounter++;
@@ -627,7 +1050,12 @@ int loopOptions(
             }
             redraw = true;
         }
-        vTaskDelay(10 / portTICK_PERIOD_MS);
+        // One tick between frames while a slide is running (the panel push is the
+        // real frame limiter), the usual 10 ms otherwise.
+        if (animActive)
+            vTaskDelay(1);
+        else
+            vTaskDelay(10 / portTICK_PERIOD_MS);
 
         /* Select and run function
         forceMenuOption is set by a SerialCommand to force a selection within the menu
@@ -678,62 +1106,13 @@ Opt_Coord drawOptions(
     int index, std::vector<Option> &options, uint16_t fgcolor, uint16_t selcolor, uint16_t bgcolor,
     bool firstRender
 ) {
-    Opt_Coord coord;
-    int menuSize = options.size();
-    if (options.size() > MAX_MENU_SIZE) { menuSize = MAX_MENU_SIZE; }
-
-    // Uncomment to update the statusBar (causes flickering)
-    // drawStatusBar();
-
-    int32_t optionsTopY = tftHeight / 2 - menuSize * (FM * 8 + 4) / 2 - 5;
-    tft.drawPixel(0, 0, bruceConfig.bgColor);
-    if (firstRender) {
-        tft.fillRoundRect(
-            tftWidth * 0.10, optionsTopY, tftWidth * 0.8, (FM * 8 + 4) * menuSize + 10, 5, bgcolor
-        );
-        tft.drawRoundRect(
-            tftWidth * 0.10,
-            tftHeight / 2 - menuSize * (FM * 8 + 4) / 2 - 5,
-            tftWidth * 0.8,
-            (FM * 8 + 4) * menuSize + 10,
-            5,
-            fgcolor
-        );
-    }
-
-    tft.setTextColor(fgcolor, bgcolor);
-    tft.setTextSize(FM);
-    tft.setCursor(tftWidth * 0.10 + 5, tftHeight / 2 - menuSize * (FM * 8 + 4) / 2);
-
-    int i = 0;
-    int init = 0;
-    int cont = 1;
-    menuSize = options.size();
-    if (index >= MAX_MENU_SIZE) init = index - MAX_MENU_SIZE + 1;
-    for (i = 0; i < menuSize; i++) {
-        if (i >= init) {
-            if (options[i].selected) tft.setTextColor(selcolor, bgcolor); // if selected, change Text color
-            else tft.setTextColor(fgcolor, bgcolor);
-            if (!options[i].enabled) tft.setTextColor(TFT_DARKGREY, bgcolor);
-
-            String text = "";
-            if (i == index) {
-                text += ">";
-                coord.x = tftWidth * 0.10 + 5 + FM * LW;
-                coord.y = tft.getCursorY() + 4;
-                coord.size = (tftWidth * 0.8 - 10) / (LW * FM) - 1;
-                coord.fgcolor = fgcolor;
-                coord.bgcolor = bgcolor;
-            } else text += " ";
-            text += String(options[i].label) + "              ";
-            tft.setCursor(tftWidth * 0.10 + 5, tft.getCursorY() + 4);
-            tft.println(text.substring(0, (tftWidth * 0.8 - 10) / (LW * FM) - 1));
-            cont++;
-        }
-        if (cont > MAX_MENU_SIZE) goto Exit;
-    }
-Exit:
-    if (options.size() > MAX_MENU_SIZE) menuSize = MAX_MENU_SIZE;
+    (void)firstRender; // every frame repaints the full list, so the first frame looks like any other
+    int rows, rowH, boxY;
+    uiRegularMenuGeometry((int)options.size(), rows, rowH, boxY);
+    const int boxX = tftWidth * 0.10;
+    Opt_Coord coord = uiPaintRegularMenuFrame(
+        tft, index, options, fgcolor, selcolor, bgcolor, (float)uiRegularPageStart(index), (float)index, boxX, boxY
+    );
 #if defined(HAS_TOUCH)
     TouchFooter();
 #endif
@@ -745,61 +1124,10 @@ Exit:
 ** Description:   Função para desenhar e mostrar as opçoes de contexto
 ***************************************************************************************/
 void drawSubmenu(int index, std::vector<Option> &options, const char *title) {
+    if (options.empty()) return;
     drawStatusBar();
-    int menuSize = options.size();
-    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
-    tft.setTextSize(FP);
-    tft.drawPixel(0, 0, 0);
-    tft.fillRect(6, 30, tftWidth - 12, 8 * FP, bruceConfig.bgColor);
-    tft.drawString(title, 12, 30);
-
-    // middle of the drawing area
-    int middle = 25 /*status*/ + (tftHeight - 30 /*status + bottom margin*/) / 2;
-    // drawCentreString uses TC_DATUM, so we need to adjust the Y position
-    // 42 ensures that title isnt touched( 30 + 8 (LH) + 4(Margin))
-    int middle_up = middle - (tftHeight - 42) / 3 - FM * LH / 2 + 4;
-    int middle_down = middle + (tftHeight - 42) / 3 - FM * LH / 2;
-
-    tft.setTextSize(FM);
-#if defined(HAS_TOUCH)
-    tft.drawCentreString("/\\", tftWidth / 2, middle_up - (FM * LH + 6), 1);
-#endif
-    // Previous item
-    int firstIndex = index - 1 >= 0 ? index - 1 : menuSize - 1;
-    const char *firstOption = options[firstIndex].label.c_str();
-    tft.setTextColor(options[firstIndex].enabled ? bruceConfig.secColor : TFT_DARKGREY);
-    tft.fillRect(6, middle_up, tftWidth - 12, 8 * FM, bruceConfig.bgColor);
-    tft.drawCentreString(firstOption, tftWidth / 2, middle_up, SMOOTH_FONT);
-
-    // Selected item
-    int selectedTextSize = options[index].label.length() <= tftWidth / (LW * FG) - 1 ? FG : FM;
-    tft.setTextSize(selectedTextSize);
-    tft.setTextColor(options[index].enabled ? bruceConfig.priColor : TFT_DARKGREY);
-    tft.fillRect(6, middle - FG * LH / 2 - 1, tftWidth - 12, FG * LH + 5, bruceConfig.bgColor);
-    tft.drawCentreString(options[index].label, tftWidth / 2, middle - selectedTextSize * LH / 2, SMOOTH_FONT);
-    tft.drawFastHLine(
-        tftWidth / 2 - strlen(options[index].label.c_str()) * selectedTextSize * LW / 2,
-        middle + selectedTextSize * LH / 2 + 1,
-        strlen(options[index].label.c_str()) * selectedTextSize * LW,
-        bruceConfig.priColor
-    );
-    // Next Item
-    int thirdIndex = index + 1 < menuSize ? index + 1 : 0;
-    const char *thirdOption = options[thirdIndex].label.c_str();
-    tft.setTextSize(FM);
-    tft.setTextColor(options[thirdIndex].enabled ? bruceConfig.secColor : TFT_DARKGREY);
-    tft.fillRect(6, middle_down, tftWidth - 12, 8 * FM, bruceConfig.bgColor);
-    tft.drawCentreString(thirdOption, tftWidth / 2, middle_down, SMOOTH_FONT);
-
-    tft.fillRect(tftWidth - 5, 0, 5, tftHeight, bruceConfig.bgColor);
-    tft.fillRect(tftWidth - 5, index * tftHeight / menuSize, 5, tftHeight / menuSize, bruceConfig.priColor);
-
-#if defined(HAS_TOUCH)
-    tft.drawCentreString("\\/", tftWidth / 2, middle_down + (FM * LH + 6), 1);
-    tft.setTextColor(getColorVariation(bruceConfig.priColor), bruceConfig.bgColor);
-    tft.drawString("[ x ]", 7, 7, 1);
-    TouchFooter();
-#endif
+    // Rest position of the carousel: previous item above, selected in the middle, next below
+    uiSubmenuRestFrame(index, options, title);
 }
 
 void drawStatusBar() {
@@ -956,26 +1284,52 @@ void printCenterFootnote(String text) {
 
 void drawBatteryStatus(uint8_t bat) {
     if (bat == 0) return;
+    if (bat > 100) bat = 100;
 
     bool charging = isCharging();
 
     uint16_t color = bruceConfig.priColor;
     uint16_t barcolor = bruceConfig.priColor;
-    if (bat < 16) barcolor = color = TFT_RED;
-
-    tft.drawRoundRect(tftWidth - 42, 7, 34, 17, 2, color);
-    tft.setTextSize(FP);
-    tft.fillRect(tftWidth - 85, 7, 42, 18, bruceConfig.bgColor);
-    if (charging) {
-        tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
-        tft.drawRightString("CHG", tftWidth - 44, 12, 1);
-    } else {
-        tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
-        tft.drawRightString((bat == 100 ? "" : " ") + String(bat) + "%", tftWidth - 44, 12, 1);
+    if (bat <= 15) {
+        barcolor = color = TFT_RED;
+    } else if (bat <= 30) {
+        barcolor = TFT_ORANGE;
     }
-    tft.fillRoundRect(tftWidth - 40, 9, 30 * bat / 100, 13, 2, barcolor);
-    tft.drawLine(tftWidth - 30, 9, tftWidth - 30, 9 + 13, bruceConfig.bgColor);
-    tft.drawLine(tftWidth - 20, 9, tftWidth - 20, 9 + 13, bruceConfig.bgColor);
+
+    // Battery icon geometry (right side of the status bar)
+    const int x = tftWidth - 42; // body left
+    const int y = 7;
+    const int w = 34;
+    const int h = 17;
+    const int innerX = x + 2;
+    const int innerY = y + 2;
+    const int innerW = w - 4;
+    const int innerH = h - 4;
+
+    // Clear the whole widget (percentage, icon and terminal nub) before drawing.
+    // The old code only cleared the text, so a falling level left the previous,
+    // longer bar on screen.
+    tft.fillRect(x - 46, y, 46 + w + 5, h, bruceConfig.bgColor);
+
+    // Terminal nub + outline
+    tft.fillRect(x + w, y + 5, 3, h - 10, color);
+    tft.drawRoundRect(x, y, w, h, 2, color);
+
+    // Charge bar + two segment separators
+    int fillW = (innerW * (int)bat + 50) / 100;
+    if (fillW >= 1) tft.fillRoundRect(innerX, innerY, fillW, innerH, 2, barcolor);
+    tft.drawFastVLine(innerX + innerW / 3, innerY, innerH, bruceConfig.bgColor);
+    tft.drawFastVLine(innerX + (innerW * 2) / 3, innerY, innerH, bruceConfig.bgColor);
+
+    // Percentage / charging label left of the icon
+    tft.setTextSize(FP);
+    tft.setTextColor(color, bruceConfig.bgColor);
+    const int textY = y + 5;
+    if (charging) {
+        tft.drawRightString("CHG", x - 2, textY, 1);
+    } else {
+        tft.drawRightString(String(bat) + "%", x - 2, textY, 1);
+    }
 }
 
 void drawWireguardStatus(int x, int y) {

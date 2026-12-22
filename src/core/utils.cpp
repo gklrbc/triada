@@ -49,17 +49,75 @@ int getBattery() {
     static bool adcInitialized = false;
     if (!adcInitialized) {
         pinMode(ANALOG_BAT_PIN, INPUT);
+        analogSetPinAttenuation(ANALOG_BAT_PIN, ADC_11db);
         adcInitialized = true;
     }
-    uint32_t adcReading = analogReadMilliVolts(ANALOG_BAT_PIN);
-    float actualVoltage = (float)adcReading * ANALOG_BAT_MULTIPLIER;
-    const float MIN_VOLTAGE = 3300.0f;
-    const float MAX_VOLTAGE = 4150.0f;
-    float percent = ((actualVoltage - MIN_VOLTAGE) / (MAX_VOLTAGE - (MIN_VOLTAGE + 50.0f))) * 100.0f;
 
-    if (percent < 0) percent = 1;
-    if (percent > 100) percent = 100;
-    return (int)percent;
+    // The status bar is redrawn on every key press, but the cell voltage cannot
+    // change that fast. Sample at most once per second and reuse the filtered
+    // value in between, so ADC noise while the display refreshes cannot flicker
+    // the gauge.
+    static unsigned long lastSampleMs = 0;
+    static bool haveReading = false;
+    static float filteredPercent = 0.0f;
+    static int shownPercent = 1;
+    unsigned long now = millis();
+    if (haveReading && now - lastSampleMs < 1000) return shownPercent;
+    lastSampleMs = now;
+
+    // Median of 9 conversions: single ADC readings spike when the display or a
+    // radio bursts its current; the median ignores those outliers.
+    uint32_t adcSamples[9];
+    for (uint8_t i = 0; i < 9; i++) adcSamples[i] = analogReadMilliVolts(ANALOG_BAT_PIN);
+    for (uint8_t i = 1; i < 9; i++) { // insertion sort
+        uint32_t key = adcSamples[i];
+        int j = (int)i - 1;
+        while (j >= 0 && adcSamples[j] > key) {
+            adcSamples[j + 1] = adcSamples[j];
+            j--;
+        }
+        adcSamples[j + 1] = key;
+    }
+    float rawMv = (adcSamples[3] + adcSamples[4] + adcSamples[5]) / 3.0f;
+    float actualVoltage = rawMv * ANALOG_BAT_MULTIPLIER;
+
+    // Single-cell Li-ion voltage -> charge percentage (typical discharge curve
+    // under the load of the MCU + display). A linear map kept a full cell at
+    // 100% for too long and dropped steeply near empty.
+    static const float voltTable[] = {
+        3300, 3400, 3500, 3600, 3700, 3750, 3800, 3850, 3900, 3950, 4000, 4050, 4100, 4150, 4200
+    };
+    static const float percentTable[] = {0, 2, 5, 12, 28, 38, 48, 58, 68, 74, 80, 86, 92, 96, 100};
+    const int tableSize = (int)(sizeof(voltTable) / sizeof(voltTable[0]));
+    float percent;
+    if (actualVoltage <= voltTable[0]) {
+        percent = 0.0f;
+    } else if (actualVoltage >= voltTable[tableSize - 1]) {
+        percent = 100.0f;
+    } else {
+        int i = 1;
+        while (i < tableSize - 1 && actualVoltage > voltTable[i]) i++;
+        float v0 = voltTable[i - 1], v1 = voltTable[i];
+        float p0 = percentTable[i - 1], p1 = percentTable[i];
+        percent = p0 + (actualVoltage - v0) / (v1 - v0) * (p1 - p0);
+    }
+
+    if (!haveReading) {
+        filteredPercent = percent;
+        shownPercent = (int)lroundf(percent);
+        haveReading = true;
+    } else {
+        // Heavy smoothing: a real cell changes slowly, so the gauge glides
+        // instead of jumping when a measurement is off by a few percent.
+        filteredPercent += (percent - filteredPercent) * 0.25f;
+        // 0.75 % dead band around the shown value prevents +-1 % flicker when
+        // the smoothed value sits near a rounding boundary.
+        if (fabsf(filteredPercent - (float)shownPercent) >= 0.75f)
+            shownPercent = (int)lroundf(filteredPercent);
+    }
+    if (shownPercent < 1) shownPercent = 1; // 0 means "no battery" in the status bar
+    if (shownPercent > 100) shownPercent = 100;
+    return shownPercent;
 #endif
     return 0;
 }

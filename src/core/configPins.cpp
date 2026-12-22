@@ -2,6 +2,11 @@
 #include "esp_mac.h"
 #include "sd_functions.h"
 #include <globals.h>
+// Board pin-map signature stored in /brucePins.conf; boards can override it to
+// force a pin reset when their pin map changes.
+#ifndef PINS_CONFIG_ID
+#define PINS_CONFIG_ID DEVICE_NAME
+#endif
 String getMacAddress() {
     uint8_t mac[6];
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
@@ -29,6 +34,14 @@ void BruceConfigPins::fromJson(JsonObject obj) {
     if (obj[mac].isNull()) return saveFile();
 
     JsonObject root = obj[mac].as<JsonObject>();
+
+    // Bus pins are board specific: a config saved by another board model (or an
+    // older pin map) must not override the compile-time pins of this firmware.
+    const char *savedBoard = root["board"] | "";
+    if (strcmp(savedBoard, PINS_CONFIG_ID) != 0) {
+        log_w("Pins config belongs to '%s', resetting to '%s' defaults", savedBoard, PINS_CONFIG_ID);
+        return saveFile();
+    }
 
     if (!root["rot"].isNull()) {
         rotation = root["rot"].as<int>();
@@ -220,6 +233,7 @@ void BruceConfigPins::fromJson(JsonObject obj) {
 void BruceConfigPins::toJson(JsonObject obj) const {
     JsonObject root = obj[getMacAddress()].to<JsonObject>();
 
+    root["board"] = PINS_CONFIG_ID;
     root["rot"] = rotation;
     root["irTx"] = irTx;
     root["irTxRepeats"] = irTxRepeats;

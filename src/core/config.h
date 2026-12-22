@@ -46,6 +46,7 @@ public:
     int soundVolume = 100;
     int wifiAtStartup = 0;
     int instantBoot = 0;
+    int uiAnimations = 1; // smooth slide animations in menus
     String keyboardLang = "QWERTY"; // "QWERTY" | "AZERTY" | "QWERTZ"
 
 #ifdef HAS_RGB_LED
@@ -134,6 +135,8 @@ public:
     void validateSoundVolumeValue();
     void setWifiAtStartup(int value);
     void validateWifiAtStartupValue();
+    void setUiAnimations(int value);
+    void validateUiAnimationsValue();
 
 #ifdef HAS_RGB_LED
     // Led

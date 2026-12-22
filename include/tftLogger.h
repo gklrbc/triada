@@ -97,6 +97,22 @@ public:
     // display will still be logged, in order to keep WebUI Navigator working
     void inline setSleepMode(bool mode) { isSleeping = mode; }
 
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    // Off-screen composition hook: while a redirect target is set, drawing
+    // primitives are forwarded to it (e.g. a TFT_eSprite) instead of the panel
+    // and are not written to the screen log. Used to render the main-menu icon
+    // pages into sprites for the page slide animation.
+    void setRedirect(TFT_eSPI *target) { redirectTarget = target; }
+    // Text state setters are mirrored to the redirect target, because the menu
+    // icon code changes the text size while composing a page.
+    void setTextSize(uint8_t size);
+    void setTextColor(uint16_t fg);
+    void setTextColor(uint16_t fg, uint16_t bg, bool bgfill = false);
+    void setTextDatum(uint8_t datum);
+    void setCursor(int16_t x, int16_t y);
+    void setCursor(int16_t x, int16_t y, uint8_t font);
+#endif
+
     void getBinLog(uint8_t *outBuffer, size_t &outSize);
     bool removeLogEntriesInsideRect(int rx, int ry, int rw, int rh);
     void removeOverlappedImages(int x, int y, int center, int ms);
@@ -182,6 +198,9 @@ protected:
     void addLogEntry(const uint8_t *buffer, uint8_t size);
     void logWriteHeader(uint8_t *buffer, uint8_t &pos, tftFuncs fn);
     void writeUint16(uint8_t *buffer, uint8_t &pos, uint16_t value);
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    TFT_eSPI *redirectTarget = nullptr;
+#endif
 };
 
 #endif //__DISPLAY_LOGER

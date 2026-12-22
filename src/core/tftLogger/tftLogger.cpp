@@ -319,7 +319,15 @@ void tft_logger::imageToBin(uint8_t fs, String file, int x, int y, bool center, 
     restoreLogger();
 }
 
+// Redirect hook: while a redirect target is active (off-screen menu page
+// composition) primitives bypass the panel and the screen log.
 void tft_logger::drawLine(int32_t x, int32_t y, int32_t x1, int32_t y1, int32_t color) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) {
+        redirectTarget->drawLine(x, y, x1, y1, color);
+        return;
+    }
+#endif
     if (logging) checkAndLog(DRAWLINE, x, y, x1, y1, color);
     if (isSleeping) return;
     BRUCE_TFT_DRIVER::drawLine(x, y, x1, y1, color);
@@ -327,6 +335,12 @@ void tft_logger::drawLine(int32_t x, int32_t y, int32_t x1, int32_t y1, int32_t 
 }
 
 void tft_logger::drawRect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t color) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) {
+        redirectTarget->drawRect(x, y, w, h, color);
+        return;
+    }
+#endif
     if (logging) checkAndLog(DRAWRECT, x, y, w, h, color);
     if (isSleeping) return;
     BRUCE_TFT_DRIVER::drawRect(x, y, w, h, color);
@@ -334,6 +348,12 @@ void tft_logger::drawRect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t co
 }
 
 void tft_logger::fillRect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t color) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) {
+        redirectTarget->fillRect(x, y, w, h, color);
+        return;
+    }
+#endif
     if (logging) {
         if (w > 4 && h > 4) removeLogEntriesInsideRect(x, y, w, h);
         checkAndLog(FILLRECT, x, y, w, h, color);
@@ -344,6 +364,12 @@ void tft_logger::fillRect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t co
 }
 
 void tft_logger::drawRoundRect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, int32_t color) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) {
+        redirectTarget->drawRoundRect(x, y, w, h, r, color);
+        return;
+    }
+#endif
     if (logging) checkAndLog(DRAWROUNDRECT, x, y, w, h, r, color);
     if (isSleeping) return;
     BRUCE_TFT_DRIVER::drawRoundRect(x, y, w, h, r, color);
@@ -351,6 +377,12 @@ void tft_logger::drawRoundRect(int32_t x, int32_t y, int32_t w, int32_t h, int32
 }
 
 void tft_logger::fillRoundRect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, int32_t color) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) {
+        redirectTarget->fillRoundRect(x, y, w, h, r, color);
+        return;
+    }
+#endif
     if (logging) {
         removeLogEntriesInsideRect(x, y, w, h);
         checkAndLog(FILLROUNDRECT, x, y, w, h, r, color);
@@ -361,6 +393,12 @@ void tft_logger::fillRoundRect(int32_t x, int32_t y, int32_t w, int32_t h, int32
 }
 
 void tft_logger::drawCircle(int32_t x, int32_t y, int32_t r, int32_t color) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) {
+        redirectTarget->drawCircle(x, y, r, color);
+        return;
+    }
+#endif
     if (logging) checkAndLog(DRAWCIRCLE, x, y, r, color);
     if (isSleeping) return;
     BRUCE_TFT_DRIVER::drawCircle(x, y, r, color);
@@ -368,6 +406,12 @@ void tft_logger::drawCircle(int32_t x, int32_t y, int32_t r, int32_t color) {
 }
 
 void tft_logger::fillCircle(int32_t x, int32_t y, int32_t r, int32_t color) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) {
+        redirectTarget->fillCircle(x, y, r, color);
+        return;
+    }
+#endif
     if (logging) checkAndLog(FILLCIRCLE, x, y, r, color);
     if (isSleeping) return;
     BRUCE_TFT_DRIVER::fillCircle(x, y, r, color);
@@ -375,6 +419,12 @@ void tft_logger::fillCircle(int32_t x, int32_t y, int32_t r, int32_t color) {
 }
 
 void tft_logger::drawEllipse(int16_t x, int16_t y, int32_t rx, int32_t ry, uint16_t color) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) {
+        redirectTarget->drawEllipse(x, y, rx, ry, color);
+        return;
+    }
+#endif
     if (logging) checkAndLog(DRAWELIPSE, x, y, rx, ry, color);
     if (isSleeping) return;
     BRUCE_TFT_DRIVER::drawEllipse(x, y, rx, ry, color);
@@ -382,6 +432,12 @@ void tft_logger::drawEllipse(int16_t x, int16_t y, int32_t rx, int32_t ry, uint1
 }
 
 void tft_logger::fillEllipse(int16_t x, int16_t y, int32_t rx, int32_t ry, uint16_t color) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) {
+        redirectTarget->fillEllipse(x, y, rx, ry, color);
+        return;
+    }
+#endif
     if (logging) checkAndLog(FILLELIPSE, x, y, rx, ry, color);
     if (isSleeping) return;
     BRUCE_TFT_DRIVER::fillEllipse(x, y, rx, ry, color);
@@ -391,6 +447,12 @@ void tft_logger::fillEllipse(int16_t x, int16_t y, int32_t rx, int32_t ry, uint1
 void tft_logger::drawTriangle(
     int32_t x1, int32_t y1, int32_t x2, int32_t y2, int32_t x3, int32_t y3, int32_t color
 ) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) {
+        redirectTarget->drawTriangle(x1, y1, x2, y2, x3, y3, color);
+        return;
+    }
+#endif
     if (logging) checkAndLog(DRAWTRIAGLE, x1, y1, x2, y2, x3, y3, color);
     if (isSleeping) return;
     BRUCE_TFT_DRIVER::drawTriangle(x1, y1, x2, y2, x3, y3, color);
@@ -400,6 +462,12 @@ void tft_logger::drawTriangle(
 void tft_logger::fillTriangle(
     int32_t x1, int32_t y1, int32_t x2, int32_t y2, int32_t x3, int32_t y3, int32_t color
 ) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) {
+        redirectTarget->fillTriangle(x1, y1, x2, y2, x3, y3, color);
+        return;
+    }
+#endif
     if (logging) checkAndLog(FILLTRIANGLE, x1, y1, x2, y2, x3, y3, color);
     if (isSleeping) return;
     BRUCE_TFT_DRIVER::fillTriangle(x1, y1, x2, y2, x3, y3, color);
@@ -409,6 +477,12 @@ void tft_logger::drawArc(
     int32_t x, int32_t y, int32_t r, int32_t ir, uint32_t startAngle, uint32_t endAngle, uint32_t fg_color,
     uint32_t bg_color, bool smoothArc
 ) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) {
+        redirectTarget->drawArc(x, y, r, ir, startAngle, endAngle, fg_color, bg_color, smoothArc);
+        return;
+    }
+#endif
     if (logging)
         checkAndLog(
             DRAWARC, x, y, r, ir, (int32_t)startAngle, (int32_t)endAngle, (int32_t)fg_color, (int32_t)bg_color
@@ -419,6 +493,12 @@ void tft_logger::drawArc(
 }
 
 void tft_logger::drawWideLine(float ax, float ay, float bx, float by, float wd, int32_t fg, int32_t bg) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) {
+        redirectTarget->drawWideLine(ax, ay, bx, by, wd, fg, bg);
+        return;
+    }
+#endif
     if (logging)
         checkAndLog(
             DRAWWIDELINE, (uint16_t)ax, (uint16_t)ay, (uint16_t)bx, (uint16_t)by, (uint16_t)wd, fg, bg
@@ -429,6 +509,12 @@ void tft_logger::drawWideLine(float ax, float ay, float bx, float by, float wd, 
 }
 
 void tft_logger::drawFastVLine(int32_t x, int32_t y, int32_t h, int32_t fg) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) {
+        redirectTarget->drawFastVLine(x, y, h, fg);
+        return;
+    }
+#endif
     if (logging) checkAndLog(DRAWFASTVLINE, x, y, h, fg);
     if (isSleeping) return;
     BRUCE_TFT_DRIVER::drawFastVLine(x, y, h, fg);
@@ -436,6 +522,12 @@ void tft_logger::drawFastVLine(int32_t x, int32_t y, int32_t h, int32_t fg) {
 }
 
 void tft_logger::drawFastHLine(int32_t x, int32_t y, int32_t w, int32_t fg) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) {
+        redirectTarget->drawFastHLine(x, y, w, fg);
+        return;
+    }
+#endif
     if (logging) checkAndLog(DRAWFASTHLINE, x, y, w, fg);
     if (isSleeping) return;
     BRUCE_TFT_DRIVER::drawFastHLine(x, y, w, fg);
@@ -475,6 +567,9 @@ void tft_logger::log_drawString(String s, tftFuncs fn, int32_t x, int32_t y) {
 }
 
 int16_t tft_logger::drawString(const String &string, int32_t x, int32_t y, uint8_t font) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) return redirectTarget->drawString(string, x, y, font);
+#endif
     log_drawString(string, DRAWSTRING, x, y);
     int16_t r;
     if (isSleeping) return string.length();
@@ -484,6 +579,9 @@ int16_t tft_logger::drawString(const String &string, int32_t x, int32_t y, uint8
 }
 
 int16_t tft_logger::drawCentreString(const String &string, int32_t x, int32_t y, uint8_t font) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) return redirectTarget->drawCentreString(string, x, y, font);
+#endif
     log_drawString(string, DRAWCENTRESTRING, x, y);
     int16_t r;
     if (isSleeping) return string.length();
@@ -493,6 +591,9 @@ int16_t tft_logger::drawCentreString(const String &string, int32_t x, int32_t y,
 }
 
 int16_t tft_logger::drawRightString(const String &string, int32_t x, int32_t y, uint8_t font) {
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+    if (redirectTarget) return redirectTarget->drawRightString(string, x, y, font);
+#endif
     log_drawString(string, DRAWRIGHTSTRING, x, y);
     int16_t r;
     if (isSleeping) return string.length();
@@ -500,6 +601,38 @@ int16_t tft_logger::drawRightString(const String &string, int32_t x, int32_t y, 
     restoreLogger();
     return r;
 }
+
+#if defined(HAS_SCREEN) && defined(USE_TFT_ESPI)
+void tft_logger::setTextSize(uint8_t size) {
+    BRUCE_TFT_DRIVER::setTextSize(size);
+    if (redirectTarget) redirectTarget->setTextSize(size);
+}
+
+void tft_logger::setTextColor(uint16_t fg) {
+    BRUCE_TFT_DRIVER::setTextColor(fg);
+    if (redirectTarget) redirectTarget->setTextColor(fg);
+}
+
+void tft_logger::setTextColor(uint16_t fg, uint16_t bg, bool bgfill) {
+    BRUCE_TFT_DRIVER::setTextColor(fg, bg, bgfill);
+    if (redirectTarget) redirectTarget->setTextColor(fg, bg, bgfill);
+}
+
+void tft_logger::setTextDatum(uint8_t datum) {
+    BRUCE_TFT_DRIVER::setTextDatum(datum);
+    if (redirectTarget) redirectTarget->setTextDatum(datum);
+}
+
+void tft_logger::setCursor(int16_t x, int16_t y) {
+    BRUCE_TFT_DRIVER::setCursor(x, y);
+    if (redirectTarget) redirectTarget->setCursor(x, y);
+}
+
+void tft_logger::setCursor(int16_t x, int16_t y, uint8_t font) {
+    BRUCE_TFT_DRIVER::setCursor(x, y, font);
+    if (redirectTarget) redirectTarget->setCursor(x, y, font);
+}
+#endif
 
 void tft_logger::log_print(String s) {
     if (!logging) return;

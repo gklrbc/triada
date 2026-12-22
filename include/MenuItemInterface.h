@@ -26,8 +26,13 @@ public:
     bool checkTheme() { return hasTheme() && themePath() != ""; }
     String getName() const { return _name; }
 
-    void draw(float scale = 1) {
+    // Brings the cached layout coordinates in sync with the current rotation.
+    void syncRotation() {
         if (rotation != bruceConfigPins.rotation) resetCoordinates();
+    }
+
+    void draw(float scale = 1) {
+        syncRotation();
         if (!checkTheme()) {
             tft.fillRect(0, 27, tftWidth, tftHeight - 27, bruceConfig.bgColor);
             drawIcon(scale);
