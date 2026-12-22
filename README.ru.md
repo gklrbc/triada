@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.png" alt="Triada — карманный пентест-мультитул на ESP32-S3" width="100%">
+  <img src="docs/assets/banner.jpeg" alt="Triada — карманный пентест-мультитул на ESP32-S3" width="100%">
 </p>
 
 <p align="center">
