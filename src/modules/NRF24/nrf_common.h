@@ -29,4 +29,5 @@ NRF24_MODE nrf_setMode();
 bool nrf_start(NRF24_MODE mode);
 
 void nrf_info();
+void nrf_diag();
 #endif

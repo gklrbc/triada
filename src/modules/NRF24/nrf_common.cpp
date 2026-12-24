@@ -41,6 +41,14 @@ bool nrf_start(NRF24_MODE mode) {
     };
 
     if (!CHECK_NRF_SPI(mode)) return result;
+    // Deselect the CC1101 when it shares the SPI bus with the nRF24: a floating
+    // or low CC1101 CSN keeps the CC1101 selected, it drives the shared MISO
+    // line and the nRF24 looks disconnected ("NRF24 not found").
+    if (bruceConfigPins.CC1101_bus.cs != GPIO_NUM_NC &&
+        bruceConfigPins.CC1101_bus.cs != bruceConfigPins.NRF24_bus.cs) {
+        pinMode(bruceConfigPins.CC1101_bus.cs, OUTPUT);
+        digitalWrite(bruceConfigPins.CC1101_bus.cs, HIGH);
+    }
     pinMode(bruceConfigPins.NRF24_bus.cs, OUTPUT);
     digitalWrite(bruceConfigPins.NRF24_bus.cs, HIGH);
     pinMode(bruceConfigPins.NRF24_bus.io0, OUTPUT);

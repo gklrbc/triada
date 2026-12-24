@@ -61,6 +61,18 @@ void _setup_gpio() {
     pinMode(PIN_POWER_ON, OUTPUT);
     digitalWrite(PIN_POWER_ON, HIGH);
 
+    // Park every SPI chip-select HIGH before any driver runs. The CC1101, the
+    // E01 (nRF24) and the microSD share SCK/MOSI/MISO; the CC1101 CSN (GPIO2)
+    // is otherwise left floating after reset, which selects the CC1101 and makes
+    // it drive the shared MISO line - the nRF24 and the SD card then cannot be
+    // detected until the RF code happens to initialise the CC1101 pins.
+    pinMode(SDCARD_CS, OUTPUT);
+    digitalWrite(SDCARD_CS, HIGH);
+    pinMode(CC1101_SS_PIN, OUTPUT);
+    digitalWrite(CC1101_SS_PIN, HIGH);
+    pinMode(NRF24_SS_PIN, OUTPUT);
+    digitalWrite(NRF24_SS_PIN, HIGH);
+
     // Default radio configuration for the Triada carrier
     bruceConfigPins.rfModule = CC1101_SPI_MODULE;
 

@@ -92,6 +92,22 @@ accurate, and for image/GIF themes.
   `docs/build.md`, `docs/credits.md`, `docs/changes.md`, `docs/assets/`.
 - `boards/triada/connections.md` updated for the final button mapping.
 
+## 7. Shared SPI bus: CS parking and NRF24 diagnostic
+
+SD (CS 1), CC1101 (CSN 2) and the E01 nRF24 (CSN 10) share SCK 12 / MOSI 11 /
+MISO 13. After reset the CC1101 CSN floats, the CC1101 gets selected, drives the
+shared MISO line and the E01 looks disconnected ("NRF24 not found") until an RF
+app has initialised the CC1101 pins once.
+
+- `boards/triada/interface.cpp` (`_setup_gpio`) parks `SDCARD_CS`,
+  `CC1101_SS_PIN` and `NRF24_SS_PIN` HIGH at boot.
+- `src/modules/NRF24/nrf_common.cpp` (`nrf_start`) drives the CC1101 CSN HIGH
+  before touching the nRF24.
+- `src/modules/NRF24/nrf_diag.cpp` + `NRF24 -> SPI Diagnostic` menu entry:
+  reads CONFIG/STATUS/SETUP_AW/FIFO_STATUS and a TX_ADDR write/read-back at
+  10 MHz / 4 MHz / 1 MHz, repeats with bit-banged SPI, checks the four lines
+  with pull-up/pull-down and reads the CC1101 VERSION register.
+
 ## Upstream files touched
 
 ```
@@ -105,9 +121,12 @@ src/core/display.cpp
 src/core/main_menu.h
 src/core/main_menu.cpp
 src/core/menu_items/ConfigMenu.cpp
+src/core/menu_items/NRF24.cpp
+src/modules/NRF24/nrf_common.cpp
+src/modules/NRF24/nrf_common.h
 src/core/tftLogger/tftLogger.cpp
 src/core/utils.cpp
 README.md
 ```
 
-New files: `boards/triada/*`, `README.ru.md`, `docs/*`.
+New files: `boards/triada/*`, `src/modules/NRF24/nrf_diag.cpp`, `README.ru.md`, `docs/*`.
