@@ -22,3 +22,4 @@ lib/mquickjs_headers/mqjs_stdlib_generator.exe
 .idea
 .ai
 compile_commands.json
+*.log

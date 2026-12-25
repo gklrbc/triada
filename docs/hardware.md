@@ -26,7 +26,7 @@ three external buttons replace the stock navigation.
 | 5 | IR LED(s) + driver transistor | 940 nm, on GPIO17 |
 | 6 | IR receiver (optional) | 38 kHz demodulator, on GPIO18 |
 | 7 | 3 × tactile buttons | wired to GND, internal pull-ups |
-| 8 | 1S Li-ion cell + charger | cell voltage on GPIO4 through the module divider |
+| 8 | 1S Li-ion cell — 18650 (NCR18650B, 3400 mAh) | cell voltage on GPIO4 through the module divider; TP4065 charger on the T-Display S3 |
 | 9 | Carrier PCB / perfboard | headers, decoupling, antenna clearance |
 
 > **3.3 V only.** CC1101, E01 and the SD card are not 5 V tolerant. The `5V` pin of
@@ -139,8 +139,11 @@ Counting from the 3V3 end of the bottom header the same pins are 9, 5 and 10.
 - The module's battery divider is on GPIO4 (`ANALOG_BAT_PIN`), `ANALOG_BAT_MULTIPLIER`
   scales the ADC result back to cell voltage.
 - The gauge samples once per second, takes the median of nine conversions, maps the
-  voltage through a Li-ion discharge curve and smooths the result (see
+  voltage through an **NCR18650B** discharge curve and smooths the result (see
   [`changes.md`](changes.md#battery-gauge)).
+- While USB is plugged, the T-Display S3 power path switches the measured `BAT` rail to
+  VBUS (~5 V), so the cell cannot be read during charging; the firmware holds the last
+  real reading instead of showing 100 %.
 - Deep sleep wakes on **UP** only. Keep that in mind when designing an enclosure: the
   power button is effectively `UP`.
 

@@ -65,12 +65,21 @@ accurate, and for image/GIF themes.
 
 ## 4. Battery gauge
 
+Triada runs on a single **18650 cell** (NCR18650B, 3400 mAh). Its discharge curve is
+much flatter (plateau around 3.65–3.8 V) than the small LiPo the generic table was
+fitted to, so the board defines `BATTERY_18650B 1` in `boards/triada/pins_arduino.h`
+and `getBattery()` uses a dedicated 20-point table (3.20 V → 0 %, 4.20 V → 100 %).
+
+The T-Display S3 power path switches the measured `BAT` rail to VBUS (~5 V) as soon
+as USB is plugged, so the cell cannot be read while charging: voltages above 4.25 V
+return the last real reading instead of jumping to 100 %.
+
 ### `src/core/utils.cpp` — `getBattery()`
 
 - Samples the ADC at most once per second; the filtered value is reused in between,
   so redrawing the status bar on every key press cannot flicker the gauge.
 - Median of 9 conversions (ignores load spikes from the display and radios).
-- 15-point Li-ion discharge curve (3.30 V → 0 %, 4.20 V → 100 %) with linear
+- NCR18650B discharge curve (3.20 V → 0 %, 4.20 V → 100 %) with linear
   interpolation between points.
 - EMA smoothing (α = 0.25) and a 0.75 % dead band around the shown value.
 - Result clamped to 1–100 (0 means "no battery" in the status bar).

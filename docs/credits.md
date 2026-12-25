@@ -34,7 +34,6 @@ Thanks to the Bruce team and its contributors, including
 | [olerast.com — CC1101 2×4 module](https://olerast.com/en/tools/pinout/cc1101-module-2x4) | Cross-check of the CC1101 module pin order |
 | [olerast.com — E01-ML01DP5](https://olerast.com/en/tools/pinout/ebyte-e01-ml01dp5) | Cross-check of the E01 module pin order |
 | [bolukan.nl — nRF24L01+ modules](https://www.bolukan.nl/?p=293) | Second reference for nRF24 module variants |
-| `Docs/LILYGO-T-DISPLAY-S3_4.jpg` (in the project workspace) | Header silkscreen photo used to verify the 43/44-end pin numbering |
 
 ## Libraries pinned in `platformio.ini`
 
@@ -70,7 +69,7 @@ The full list, with exact versions and URLs, is in [`platformio.ini`](../platfor
 | [PlatformIO Core](https://platformio.org/) | Build system |
 | [pioarduino platform-espressif32](https://github.com/pioarduino/platform-espressif32) 55.03.36 | Arduino 3.3.6 / ESP-IDF toolchain |
 | [esptool](https://github.com/espressif/esptool) | Merged image generation and flashing |
-| [Pillow](https://python-pillow.org/) | Rendering `docs/assets/banner.png` |
+| [Pillow](https://python-pillow.org/) | Rendering the `docs/assets/` banner and pinout images |
 
 ## Fonts in README assets
 

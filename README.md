@@ -18,9 +18,6 @@
 
 The firmware is a custom build of [Bruce](https://github.com/BruceDevices/firmware) with a dedicated `triada` board target, a reworked menu animation engine, a stable battery gauge and a few quality-of-life changes listed below.
 
-> [!NOTE]
-> This repository is private while the hardware and firmware are being finished.
-
 ---
 
 ## Highlights
@@ -28,7 +25,7 @@ The firmware is a custom build of [Bruce](https://github.com/BruceDevices/firmwa
 - **Two radios on one SPI bus** — CC1101 (sub-GHz) and Ebyte E01 (2.4 GHz) share SCK/MOSI/MISO with the MicroSD card; each device has its own chip-select and control pins.
 - **Three external buttons** — `SEL`, `UP`, `DW`, wired to GND (active LOW). No encoder, no onboard buttons needed.
 - **Smooth UI animations** — list highlight slides, one-row page scrolling, submenu carousel and main-menu page slides. Rendered in PSRAM sprites and pushed in a single transfer per frame.
-- **Calm battery gauge** — median-filtered ADC sampling, Li-ion discharge curve, exponential smoothing and hysteresis; the status bar no longer flickers on key presses.
+- **Calm battery gauge** — median-filtered ADC sampling, an NCR18650B (3400 mAh) discharge curve, exponential smoothing and hysteresis; the status bar no longer flickers on key presses, and while USB is plugged the gauge holds the last real cell reading instead of jumping to 100 %.
 - **Deep sleep that wakes up** — `UP` sits on GPIO16 (an RTC GPIO) and wakes the device from deep sleep after `POWER OFF`.
 - **Everything else from Bruce** — Wi-Fi and BLE tools, RF scan/record/spectrum/bruteforce, nRF24 MouseJack, IR, file manager, JavaScript interpreter, BadUSB, etc.
 
@@ -44,6 +41,7 @@ The firmware is a custom build of [Bruce](https://github.com/BruceDevices/firmwa
 | **MicroSD** | Storage, scripts, saved signals | SPI |
 | **IR LED + driver** / optional receiver | IR blaster / learning | GPIO 17 / 18 |
 | **3 tactile buttons** | Navigation and select, wired to GND | GPIO 44 / 16 / 43 |
+| **18650 Li-ion cell** (NCR18650B, 3400 mAh) | Power; T-Display S3 TP4065 charger, cell sense on GPIO 4 (÷2 divider) | — |
 
 > [!IMPORTANT]
 > The Basic (non-Touch) T-Display S3 is required: on the Touch variant GPIO16/17/18/21 are used by the touch panel, and GPIO16 is one of the buttons here. CC1101, E01 and the SD card are **3.3 V only**.
@@ -141,7 +139,7 @@ More details: [`boards/triada/connections.md`](boards/triada/connections.md) · 
 | :-- | :-- |
 | **Board support** | New `boards/triada` target: pin map, `interface.cpp`, `triada.ini`. `PINS_CONFIG_ID` resets `/brucePins.conf` when the pin map changes. |
 | **Menu animations** | Highlight sliding, smooth one-row page scrolling in regular lists, carousel slide in `MENU_TYPE_SUBMENU`, horizontal page slide in the main menu. Toggle: `Config → Display & UI → Animations`. |
-| **Battery gauge** | `getBattery()` samples once per second, takes the median of 9 conversions, maps voltage through a Li-ion discharge curve, smooths with EMA and a 0.75 % dead band. Battery widget clears its whole area before redraw and adds a terminal nub, segments and low-charge colours. |
+| **Battery gauge** | `getBattery()` samples once per second, takes the median of 9 conversions, maps voltage through an NCR18650B (3400 mAh) discharge curve, smooths with EMA and a 0.75 % dead band. While USB is plugged the power path feeds the ADC from VBUS (~5 V), so the gauge holds the last real cell reading instead of jumping to 100 %. Battery widget clears its whole area before redraw and adds a terminal nub, segments and low-charge colours. |
 | **Power** | `powerOff()` uses the `UP` button (GPIO16) as the deep-sleep wake source with the RTC pull-up enabled. |
 | **Rendering** | Off-screen sprite composition in PSRAM for menu frames; a redirect hook in `tft_logger` lets the main-menu vector icons render into sprites while keeping the WebUI screen log intact when WebUI is active. |
 
