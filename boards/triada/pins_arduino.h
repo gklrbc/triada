@@ -120,6 +120,9 @@ static const int8_t SCL = -1;
 // Battery / power (T-Display S3 module)
 #define PIN_POWER_ON 15
 #define ANALOG_BAT_PIN 4
+// Triada runs on a single 18650 cell (NCR18650B, 3400 mAh): flat plateau
+// around 3.6-3.8 V, so use its discharge curve instead of the LiPo one.
+#define BATTERY_18650B 1
 
 // IR pin polarity (generic)
 #define LED_ON HIGH

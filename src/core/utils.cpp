@@ -84,10 +84,24 @@ int getBattery() {
     // Single-cell Li-ion voltage -> charge percentage (typical discharge curve
     // under the load of the MCU + display). A linear map kept a full cell at
     // 100% for too long and dropped steeply near empty.
+#if defined(BATTERY_18650B) && BATTERY_18650B
+    // Panasonic NCR18650B (NCA, 3400 mAh), light load (~0.05 C): the cell has
+    // a long plateau around 3.65-3.8 V; the LiPo table below reads it far too
+    // low (3.7 V as 28 % while about half the charge is still there).
+    static const float voltTable[] = {
+        3200, 3300, 3380, 3450, 3510, 3560, 3600, 3630, 3660, 3690,
+        3720, 3750, 3780, 3810, 3850, 3900, 3960, 4040, 4120, 4200
+    };
+    static const float percentTable[] = {
+        0, 1, 3, 6, 10, 15, 21, 27, 34, 41,
+        48, 55, 62, 68, 74, 81, 87, 92, 96, 100
+    };
+#else
     static const float voltTable[] = {
         3300, 3400, 3500, 3600, 3700, 3750, 3800, 3850, 3900, 3950, 4000, 4050, 4100, 4150, 4200
     };
     static const float percentTable[] = {0, 2, 5, 12, 28, 38, 48, 58, 68, 74, 80, 86, 92, 96, 100};
+#endif
     const int tableSize = (int)(sizeof(voltTable) / sizeof(voltTable[0]));
     float percent;
     if (actualVoltage <= voltTable[0]) {
