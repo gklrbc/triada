@@ -81,6 +81,16 @@ int getBattery() {
     float rawMv = (adcSamples[3] + adcSamples[4] + adcSamples[5]) / 3.0f;
     float actualVoltage = rawMv * ANALOG_BAT_MULTIPLIER;
 
+#if defined(BATTERY_18650B) && BATTERY_18650B
+    // While USB is plugged the T-Display S3 power path switches the measured
+    // BAT rail to VBUS (~5 V), so the cell cannot be read during charging.
+    // A 18650 never exceeds 4.2 V: hold the last real reading instead of
+    // jumping to 100 % for the whole charge.
+    if (actualVoltage > 4250.0f) {
+        return haveReading ? shownPercent : 100;
+    }
+#endif
+
     // Single-cell Li-ion voltage -> charge percentage (typical discharge curve
     // under the load of the MCU + display). A linear map kept a full cell at
     // 100% for too long and dropped steeply near empty.
